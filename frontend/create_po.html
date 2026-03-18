@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Create Purchase Order</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-dark bg-dark px-4">
+  <span class="navbar-brand fw-bold">📦 PO Management System</span>
+  <a href="dashboard.html" class="btn btn-outline-light btn-sm">← Back to Dashboard</a>
+</nav>
+
+<div class="container mt-4" style="max-width:900px">
+  <h4 class="mb-4">Create New Purchase Order</h4>
+
+  <!-- Vendor Selection -->
+  <div class="card p-4 mb-4 shadow-sm">
+    <h6 class="fw-bold mb-3">Select Vendor</h6>
+    <select id="vendor-select" class="form-select">
+      <option value="">Loading vendors...</option>
+    </select>
+  </div>
+
+  <!-- Products Table -->
+  <div class="card p-4 mb-4 shadow-sm">
+    <h6 class="fw-bold mb-3">Add Products</h6>
+    <table class="table table-bordered" id="items-table">
+      <thead class="table-dark">
+        <tr>
+          <th>Product</th>
+          <th>Qty</th>
+          <th>Unit Price (₹)</th>
+          <th>Line Total</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="items-body"></tbody>
+    </table>
+    <button class="btn btn-secondary btn-sm" onclick="addRow()">+ Add Product Row</button>
+  </div>
+
+  <!-- Total Summary -->
+  <div class="card p-4 mb-4 shadow-sm bg-white">
+    <div class="d-flex justify-content-between">
+      <span>Subtotal:</span>
+      <span>₹<span id="subtotal">0.00</span></span>
+    </div>
+    <div class="d-flex justify-content-between text-warning">
+      <span>Tax (5%):</span>
+      <span>₹<span id="tax">0.00</span></span>
+    </div>
+    <hr>
+    <div class="d-flex justify-content-between fw-bold fs-5">
+      <span>Total:</span>
+      <span>₹<span id="total">0.00</span></span>
+    </div>
+  </div>
+
+  <!-- Submit -->
+  <button class="btn btn-primary w-100 py-2" onclick="submitPO()">
+    ✅ Submit Purchase Order
+  </button>
+</div>
+
+<script>
+let products = [];
+
+// Load vendors
+fetch('http://127.0.0.1:8000/vendors/')
+  .then(r => r.json())
+  .then(vendors => {
+    const sel = document.getElementById('vendor-select');
+    sel.innerHTML = '<option value="">-- Select Vendor --</option>';
+    vendors.forEach(v => {
+      sel.innerHTML += `<option value="${v.id}">${v.name}</option>`;
+    });
+  });
+
+// Load products
+fetch('http://127.0.0.1:8000/products/')
+  .then(r => r.json())
+  .then(data => {
+    products = data;
+    addRow();
+  });
+
+function addRow() {
+  const row = document.createElement('tr');
+  row.innerHTML = `
+    <td>
+      <select class="form-select product-sel" onchange="fillPrice(this)">
+        <option value="">-- Select Product --</option>
+        ${products.map(p => `<option value="${p.id}" data-price="${p.unit_price}">${p.name}</option>`).join('')}
+      </select>
+      <button class="btn btn-outline-info btn-sm mt-1" onclick="autoDesc(this)">✨ Auto-Desc</button>
+      <small class="text-muted d-block desc-box mt-1"></small>
+    </td>
+    <td>
+      <input type="number" class="form-control qty" min="1" value="1" oninput="recalc()">
+    </td>
+    <td>
+      <input type="number" class="form-control price" step="0.01" oninput="recalc()">
+    </td>
+    <td class="line-total fw-bold align-middle">₹0.00</td>
+    <td class="align-middle">
+      <button class="btn btn-danger btn-sm" onclick="this.closest('tr').remove(); recalc()">✕</button>
+    </td>
+  `;
+  document.getElementById('items-body').appendChild(row);
+}
+
+function fillPrice(sel) {
+  const opt = sel.options[sel.selectedIndex];
+  const row = sel.closest('tr');
+  row.querySelector('.price').value = opt.dataset.price || '';
+  recalc();
+}
+
+function recalc() {
+  let subtotal = 0;
+  document.querySelectorAll('#items-body tr').forEach(row => {
+    const qty = parseFloat(row.querySelector('.qty')?.value) || 0;
+    const price = parseFloat(row.querySelector('.price')?.value) || 0;
+    const line = qty * price;
+    row.querySelector('.line-total').textContent = '₹' + line.toFixed(2);
+    subtotal += line;
+  });
+  const tax = subtotal * 0.05;
+  document.getElementById('subtotal').textContent = subtotal.toFixed(2);
+  document.getElementById('tax').textContent = tax.toFixed(2);
+  document.getElementById('total').textContent = (subtotal + tax).toFixed(2);
+}
+
+async function autoDesc(btn) {
+  const row = btn.closest('tr');
+  const sel = row.querySelector('.product-sel');
+  const productName = sel.options[sel.selectedIndex]?.text;
+  if (!productName || productName === '-- Select Product --') {
+    alert('Please select a product first!');
+    return;
+  }
+  btn.textContent = 'Loading...';
+  try {
+    const res = await fetch('http://127.0.0.1:8000/products/auto-description', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ name: productName })
+    });
+    const data = await res.json();
+    row.querySelector('.desc-box').textContent = data.description;
+  } catch(e) {
+    row.querySelector('.desc-box').textContent = 'Could not generate description.';
+  }
+  btn.textContent = '✨ Auto-Desc';
+}
+
+async function submitPO() {
+  const vendorId = document.getElementById('vendor-select').value;
+  if (!vendorId) {
+    alert('Please select a vendor!');
+    return;
+  }
+  const items = [];
+  document.querySelectorAll('#items-body tr').forEach(row => {
+    const sel = row.querySelector('.product-sel');
+    const qty = parseInt(row.querySelector('.qty').value);
+    const price = parseFloat(row.querySelector('.price').value);
+    if (sel.value && qty && price) {
+      items.push({
+        product_id: parseInt(sel.value),
+        quantity: qty,
+        unit_price: price
+      });
+    }
+  });
+  if (items.length === 0) {
+    alert('Please add at least one product!');
+    return;
+  }
+  try {
+    const res = await fetch('http://127.0.0.1:8000/orders/', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        vendor_id: parseInt(vendorId),
+        items: items
+      })
+    });
+    const data = await res.json();
+    alert(`✅ PO Created!\nReference: ${data.reference_no}\nTotal: ₹${data.total_amount}`);
+    window.location.href = 'dashboard.html';
+  } catch(e) {
+    alert('Error creating PO. Please try again.');
+  }
+}
+</script>
+</body>
+</html>
